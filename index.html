@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f172a">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src https://*.supabase.co">
+<title>주식 어드바이저</title>
+<style>
+:root{--bg:#f4f6fa;--card:#fff;--fg:#0f172a;--mut:#64748b;--line:#e2e8f0;--up:#dc2626;--down:#2563eb;--acc:#0f172a;--chip:#eef2f7}
+@media (prefers-color-scheme:dark){:root{--bg:#0b1020;--card:#151b2e;--fg:#e5e7eb;--mut:#94a3b8;--line:#263049;--up:#f87171;--down:#60a5fa;--acc:#e5e7eb;--chip:#1e2740}}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic",sans-serif}
+header{position:sticky;top:0;z-index:5;background:var(--bg);padding:calc(env(safe-area-inset-top) + 10px) 16px 8px;display:flex;align-items:center;gap:8px}
+header h1{font-size:18px;margin:0;flex:1}
+main{padding:0 16px calc(84px + env(safe-area-inset-bottom));max-width:640px;margin:0 auto}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);z-index:5}
+nav button{flex:1;border:0;background:none;color:var(--mut);padding:10px 0 12px;font-size:13px}
+nav button.on{color:var(--fg);font-weight:700}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin:10px 0}
+input,select{width:100%;padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--fg);font-size:16px}
+button.btn{border:0;border-radius:10px;padding:11px 14px;background:var(--acc);color:var(--bg);font-weight:700;font-size:15px}
+button.ghost{border:1px solid var(--line);border-radius:10px;padding:9px 12px;background:none;color:var(--fg);font-size:14px}
+button:disabled{opacity:.5}
+.row{display:flex;align-items:center;gap:10px}.grow{flex:1;min-width:0}
+.item{display:flex;align-items:center;gap:10px;padding:12px 0;border-bottom:1px solid var(--line);cursor:pointer}.item:last-child{border:0}
+.name{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sub{color:var(--mut);font-size:12px}
+.badge{display:inline-block;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:700;background:var(--chip);white-space:nowrap}
+.BUY,.STRONG_BUY,.ADD,.bullish{color:var(--up)}.SELL,.STRONG_SELL,.TRIM,.bearish{color:var(--down)}
+.num{font-variant-numeric:tabular-nums;text-align:right}
+.big{font-size:28px;font-weight:800}
+.bar{height:8px;border-radius:4px;background:var(--chip);position:relative;overflow:hidden}
+.bar i{position:absolute;top:0;bottom:0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.grid div{background:var(--chip);border-radius:10px;padding:8px 10px}
+.grid b{display:block;font-size:15px}.grid span{color:var(--mut);font-size:12px}
+details summary{cursor:pointer;color:var(--mut);font-size:13px}
+.md{white-space:pre-wrap;font-size:13px;color:var(--fg);overflow-wrap:anywhere}
+.op{padding:10px 0;border-bottom:1px solid var(--line)}.op:last-child{border:0}
+.mut{color:var(--mut)}.err{color:var(--up);font-size:13px}
+.sheet{position:fixed;inset:0;background:#0008;display:none;align-items:flex-end;z-index:9}.sheet.on{display:flex}
+.sheet>div{background:var(--card);width:100%;max-width:640px;margin:0 auto;border-radius:16px 16px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom));max-height:90vh;overflow:auto}
+label{display:block;font-size:12px;color:var(--mut);margin:10px 0 4px}
+.disc{font-size:11px;color:var(--mut);text-align:center;margin:18px 0}
+</style>
+</head>
+<body>
+<header><h1 id="title">주식 어드바이저</h1><button class="ghost" id="backBtn" hidden>← 뒤로</button><button class="ghost" id="setBtn" aria-label="설정">⚙︎</button></header>
+<main id="view"><noscript><p class="err">이 화면은 스크립트가 실행되는 브라우저(Chrome·Edge·Safari)에서 열어야 동작합니다. 편집기·미리보기 창에서는 버튼이 반응하지 않습니다.</p></noscript></main>
+<nav id="tabs">
+  <button data-tab="search" class="on">🔍 검색</button>
+  <button data-tab="watch">⭐ 관심</button>
+  <button data-tab="hold">💼 보유</button>
+</nav>
+
+<div class="sheet" id="sheet"><div id="sheetBody"></div></div>
+
+<script>
+// ---------------------------------------------------------------- 설정 (기기별 localStorage)
+// Supabase 프로젝트 URL·publishable 키는 공개값(RLS 로 보호). 앱 암호는 Edge Function(Claude 비용) 보호용.
+const DEFAULTS = { url: 'https://jzwilhkfgnmnacvopmfb.supabase.co', key: 'sb_publishable_cdS0cFgPDgtDnZTirw9yQw_hMbWif9P' };
+const store = { get(k, d = '') { try { return localStorage.getItem('sa.' + k) ?? d } catch { return d } }, set(k, v) { try { localStorage.setItem('sa.' + k, v) } catch {} } };
+const cfg = () => ({ url: store.get('url', DEFAULTS.url).replace(/\/+$/, ''), key: store.get('key', DEFAULTS.key), pass: store.get('pass'), room: store.get('room') });
+if (!store.get('room')) {
+  const a = new Uint8Array(16); crypto.getRandomValues(a);
+  store.set('room', Array.from(a, b => 'abcdefghijkmnpqrstuvwxyz23456789'[b % 32]).join('') + 'stk1aa'); // 22자
+}
+
+// ---------------------------------------------------------------- 서버 호출
+async function api(body) {
+  const c = cfg();
+  if (!c.pass) throw new Error('⚙︎ 설정에서 앱 암호를 입력하세요');
+  const r = await fetch(c.url + '/functions/v1/advisor', { method: 'POST', headers: { 'content-type': 'application/json', apikey: c.key, 'x-app-key': c.pass }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || ('서버 오류 ' + r.status));
+  return j;
+}
+async function db(method, query = '', body) {
+  const c = cfg();
+  const headers = { apikey: c.key, 'x-room-id': c.room, 'content-type': 'application/json' };
+  if (method === 'POST') headers.Prefer = 'resolution=merge-duplicates';
+  const r = await fetch(c.url + '/rest/v1/stock_items' + query, { method, headers, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' });
+  if (!r.ok) throw new Error('저장소 오류 ' + r.status + ' (schema.sql 을 실행했나요?)');
+  return method === 'GET' ? r.json() : null;
+}
+const loadItems = () => db('GET', '?select=*&order=updated_at.desc');
+const saveItem = (it) => db('POST', '', { room_id: cfg().room, symbol: it.symbol, name: it.name || '', market: it.market || '', qty: +it.qty || 0, avg_price: +it.avg_price || 0, updated_at: new Date().toISOString() });
+const deleteItem = (sym) => db('DELETE', '?symbol=eq.' + encodeURIComponent(sym));
+
+// ---------------------------------------------------------------- 유틸
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const isKR = (sym) => /\.K[SQ]$/.test(sym);
+const fmt = (v, sym) => v == null ? '-' : Number(v).toLocaleString('ko-KR', { maximumFractionDigits: isKR(sym) ? 0 : 2 });
+const sgn = (v) => (v > 0 ? '+' : '') + Number(v).toLocaleString('ko-KR', { maximumFractionDigits: 2 });
+const ACTION = { SELL: '매도', TRIM: '일부 익절', ADD: '추가매수 가능', HOLD: '보유 유지' };
+const SIG = { bullish: '강세', neutral: '중립', bearish: '약세' };
+const cache = {}; // symbol → 마지막 analyze 결과 (세션 내)
+let items = [], tab = 'search', detailSym = null;
+
+function scoreBar(s) {
+  const w = Math.abs(s) / 2, left = s >= 0 ? 50 : 50 - w;
+  return `<div class="bar" role="img" aria-label="종합점수 ${s}"><i style="left:50%;width:1px;background:var(--mut)"></i><i style="left:${left}%;width:${w}%;background:${s >= 0 ? 'var(--up)' : 'var(--down)'}"></i></div>`;
+}
+function spark(closes) {
+  if (!closes?.length) return '';
+  const W = 600, H = 120, mn = Math.min(...closes), mx = Math.max(...closes), k = (mx - mn) || 1;
+  const pts = closes.map((c, i) => `${(i / (closes.length - 1) * W).toFixed(1)},${(H - (c - mn) / k * (H - 8) - 4).toFixed(1)}`).join(' ');
+  const col = closes.at(-1) >= closes[0] ? 'var(--up)' : 'var(--down)';
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="90" preserveAspectRatio="none" role="img" aria-label="최근 6개월 종가 추이"><polyline points="${pts}" fill="none" stroke="${col}" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
+}
+
+// ---------------------------------------------------------------- 화면
+function setTab(t) {
+  tab = t; detailSym = null;
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  render();
+}
+function render() {
+  $('#backBtn').hidden = !detailSym;
+  if (detailSym) return renderDetail(detailSym);
+  $('#title').textContent = { search: '종목 검색', watch: '관심종목', hold: '보유종목' }[tab];
+  if (tab === 'search') return renderSearch();
+  renderList(tab === 'hold');
+}
+
+function renderSearch() {
+  $('#view').innerHTML = `
+    <div class="card"><form id="sf" class="row"><input id="q" class="grow" placeholder="종목명 또는 코드 (삼성전자, 005930, 테슬라, AAPL)" autocomplete="off" enterkeyhint="search"><button class="btn">검색</button></form>
+    <div id="sr"></div></div>
+    <p class="disc">기술적 지표 점수 + AI 투자위원회(버핏·그레이엄·린치·멍거·드러켄밀러) 판단. 투자 참고용이며 최종 판단과 책임은 본인에게 있습니다.</p>`;
+  $('#sf').onsubmit = async (e) => {
+    e.preventDefault();
+    const q = $('#q').value.trim(); if (!q) return;
+    const box = $('#sr'); box.innerHTML = '<p class="mut">검색 중…</p>';
+    try {
+      const { items: res } = await api({ action: 'search', q });
+      // 검색 결과가 없어도 코드/티커 직접 입력이면 바로 분석
+      const list = res.length ? res : [{ symbol: q.toUpperCase(), code: q.toUpperCase(), name: q, market: '' }];
+      box.innerHTML = list.map((r, i) => `<div class="item" data-i="${i}"><div class="grow"><div class="name">${esc(r.name)}</div><div class="sub">${esc(r.code)} · ${esc(r.market)}</div></div><span class="mut">›</span></div>`).join('');
+      box.querySelectorAll('.item').forEach(el => el.onclick = () => openDetail(list[el.dataset.i]));
+    } catch (err) { box.innerHTML = `<p class="err">${esc(err.message)}</p>`; }
+  };
+  $('#q').focus();
+}
+
+async function renderList(hold) {
+  const v = $('#view');
+  v.innerHTML = '<p class="mut">불러오는 중…</p>';
+  try { items = await loadItems(); } catch (err) { v.innerHTML = `<p class="err">${esc(err.message)}</p>`; return; }
+  const list = items.filter(it => hold ? +it.qty > 0 : +it.qty === 0);
+  if (!list.length) { v.innerHTML = `<div class="card mut">${hold ? '보유종목이 없습니다. 종목 상세에서 "보유 등록"을 누르세요.' : '관심종목이 없습니다. 검색에서 종목을 찾아 ⭐ 를 누르세요.'}</div>`; return; }
+  v.innerHTML = `<div class="row" style="margin-top:6px"><span class="grow sub">${list.length}종목 · 기술적 판단 기준 (AI는 상세에서)</span><button class="ghost" id="refresh">↻ 지금 판단</button></div>
+    ${hold ? '<div class="card" id="tot"></div>' : ''}
+    <div class="card">${list.map((it, i) => `<div class="item" data-i="${i}"><div class="grow"><div class="name">${esc(it.name || it.symbol)}</div><div class="sub" id="s${i}">${hold ? `${fmt(it.qty)}주 · 평단 ${fmt(it.avg_price, it.symbol)}` : esc(it.symbol)}</div></div><div class="num" id="r${i}"><span class="mut">-</span></div></div>`).join('')}</div>`;
+  v.querySelectorAll('.item').forEach(el => el.onclick = () => openDetail(list[el.dataset.i]));
+  const paint = (i, res) => {
+    const it = list[i], a = res.analysis;
+    if (hold && res.holding) {
+      const h = res.holding;
+      $('#r' + i).innerHTML = `<span class="badge ${h.action}">${ACTION[h.action]}</span><div class="sub ${h.pnl >= 0 ? 'BUY' : 'SELL'}">${sgn(h.pnl_pct)}%</div>`;
+      $('#s' + i).textContent = `${fmt(it.qty)}주 · 평단 ${fmt(it.avg_price, it.symbol)} → 현재 ${fmt(a.price, it.symbol)}`;
+    } else {
+      $('#r' + i).innerHTML = `<span class="badge ${a.recommendation}">${a.recommendation_label}</span><div class="sub">${a.composite_score}점 · ${fmt(a.price, it.symbol)}</div>`;
+    }
+  };
+  const paintTotal = () => {
+    if (!hold) return;
+    const byCur = {};
+    list.forEach(it => { const r = cache[it.symbol]; if (!r?.holding) return; const c = r.currency || '?'; byCur[c] ??= { cost: 0, val: 0 }; byCur[c].cost += it.qty * it.avg_price; byCur[c].val += r.holding.value; });
+    $('#tot').innerHTML = Object.entries(byCur).map(([c, t]) => `<div class="row"><span class="grow sub">${esc(c)} 평가금액</span><b class="num">${fmt(t.val, c === 'KRW' ? 'x.KS' : '')}</b><span class="num ${t.val >= t.cost ? 'BUY' : 'SELL'}" style="min-width:80px">${sgn((t.val - t.cost) / t.cost * 100)}%</span></div>`).join('') || '<span class="sub">↻ 지금 판단을 누르면 손익이 계산됩니다</span>';
+  };
+  list.forEach((it, i) => { if (cache[it.symbol]) paint(i, cache[it.symbol]); });
+  paintTotal();
+  $('#refresh').onclick = async (e) => {
+    e.target.disabled = true;
+    let next = 0;
+    const worker = async () => { while (next < list.length) { const i = next++, it = list[i];
+      try { const res = await api({ action: 'analyze', symbol: it.symbol, holding: hold ? { qty: +it.qty, avg_price: +it.avg_price } : undefined }); cache[it.symbol] = res; paint(i, res); }
+      catch (err) { $('#r' + i).innerHTML = `<span class="err">${esc(err.message).slice(0, 30)}</span>`; } } };
+    await Promise.all([worker(), worker(), worker()]); // 동시 3개
+    paintTotal(); e.target.disabled = false;
+  };
+}
+
+function openDetail(r) { detailSym = r.symbol; detailMeta = r; render(); window.scrollTo(0, 0); }
+let detailMeta = null;
+
+function claudePrompt(res, name, own, h, ai) {
+  const a = res.analysis, f = (x) => fmt(x, res.symbol);
+  const L = [`${name} (${res.symbol}) 지금 매수/매도/보유 판단을 깊게 검토해줘. 기준일 ${a.as_of}, 종가 ${f(a.price)} ${res.currency}.`, '',
+    `[내 앱의 기술적 분석] 종합점수 ${a.composite_score} (-100~100) → ${a.recommendation_label}, 신뢰도 ${a.confidence}%`,
+    ...a.signals.map(s => `- ${s.label}: ${s.detail}`), `- ${a.volume_note}`,
+    `- 지지/저항(20일) ${f(a.risk.support)} / ${f(a.risk.resistance)}, ATR ${f(a.risk.atr)}`];
+  if (h) L.push('', `[내 보유] ${own.qty}주, 평단 ${f(own.avg_price)}, 평가손익 ${h.pnl_pct}%, 앱 판단: ${ACTION[h.action]} (${h.reason})`);
+  if (ai) L.push('', `[1차 AI 위원회(${ai.model}) 의견] 종합 ${ai.label} ${ai.score}점`,
+    ...ai.opinions.map(o => `- ${o.label}: ${o.abstained ? '기권' : SIG[o.signal] + ' ' + o.confidence} — ${o.reasoning}`));
+  L.push('', '요청:', '1) 최신 재무·실적·뉴스를 웹에서 확인해 위 분석이 맞는지 검증해줘 (확인 못한 수치는 "확인불가").',
+    '2) 버핏·그레이엄·린치·멍거·드러켄밀러 관점에서 각각 판단해줘.',
+    `3) 결론: 지금 ${h ? '보유분을 어떻게 할지(매도/일부익절/보유/추가매수)' : '매수할지(매수/관망/매도)'}, 근거, 가장 큰 리스크, 다음에 확인할 지표·가격대.`);
+  return L.join('\n');
+}
+
+async function renderDetail(sym) {
+  const v = $('#view');
+  const own = items.find(it => it.symbol === sym);
+  $('#title').textContent = (own?.name || detailMeta?.name || sym);
+  v.innerHTML = '<p class="mut">분석 중…</p>';
+  const holding = own && +own.qty > 0 ? { qty: +own.qty, avg_price: +own.avg_price } : undefined;
+  let res;
+  try { res = await api({ action: 'analyze', symbol: sym, holding }); cache[res.symbol] = res; }
+  catch (err) { v.innerHTML = `<p class="err">${esc(err.message)}</p>`; return; }
+  if (detailSym !== sym) return;
+  const a = res.analysis, name = own?.name || detailMeta?.name || res.name;
+  v.innerHTML = `
+    <div class="card">
+      <div class="row"><div class="grow"><div class="sub">${esc(res.symbol)} · ${esc(a.as_of)} 종가</div><div class="big">${fmt(a.price, res.symbol)} <span class="sub">${esc(res.currency)}</span></div></div>
+        <div class="num"><span class="badge ${a.recommendation}" style="font-size:15px">${a.recommendation_label}</span><div class="sub">기술점수 ${a.composite_score} · 신뢰도 ${a.confidence}%</div></div></div>
+      ${spark(res.closes)}${scoreBar(a.composite_score)}
+      <div class="row" style="margin-top:12px;gap:8px">
+        <button class="ghost grow" id="star">${own ? (+own.qty > 0 ? '💼 보유중' : '⭐ 관심 해제') : '☆ 관심 추가'}</button>
+        <button class="ghost grow" id="holdBtn">${own && +own.qty > 0 ? '보유 수정' : '보유 등록'}</button>
+      </div>
+    </div>
+    <div id="holdCard"></div>
+    <div class="card"><div class="row"><b class="grow">🤖 AI 투자위원회</b><button class="btn" id="aiBtn">분석 요청</button></div>
+      <div class="sub">네이버 증권의 실제 재무·실적·뉴스를 5명의 투자자 관점이 각각 판단하고, 기술점수와 가중평균합니다. 30초~1분, 종목·거래일당 1회 실행(이후 캐시).</div>
+      <div id="aiOut"></div>
+      <button class="ghost" id="claudeBtn" style="width:100%;margin-top:10px">💬 Claude에게 깊게 묻기 (내 Claude 계정)</button>
+      <div class="sub" id="claudeNote">분석 내용을 질문으로 만들어 복사하고 Claude를 엽니다. 위원회를 먼저 돌리면 그 의견도 함께 넣습니다.</div></div>
+    <div class="card"><b>리스크 관리</b><div class="grid" style="margin-top:8px">
+      ${a.recommendation.endsWith('SELL') // 매도 신호면 엔진의 손절·목표는 하락 베팅 기준(손절이 현재가 위)
+        ? `<div><span>신호 무효선 (이 위로 반등 시)</span><b class="BUY">${fmt(a.risk.stop_loss, res.symbol)}</b></div><div><span>하락 목표</span><b class="SELL">${fmt(a.risk.take_profit, res.symbol)}</b></div>`
+        : `<div><span>손절가</span><b class="SELL">${fmt(a.risk.stop_loss, res.symbol)}</b></div><div><span>목표가</span><b class="BUY">${fmt(a.risk.take_profit, res.symbol)}</b></div>`}
+      <div><span>지지 / 저항 (20일)</span><b>${fmt(a.risk.support, res.symbol)} / ${fmt(a.risk.resistance, res.symbol)}</b></div><div><span>손익비 · ATR</span><b>${a.risk.risk_reward ?? '-'} · ${fmt(a.risk.atr, res.symbol)}</b></div></div></div>
+    <div class="card"><b>신호 상세</b>${a.signals.map(s => `<div class="op"><div class="row"><span class="grow">${esc(s.label)} <span class="sub">×${s.weight}</span></span><b class="${s.score > 0 ? 'BUY' : s.score < 0 ? 'SELL' : ''}">${sgn(Math.round(s.score * 100))}</b></div><div class="sub">${esc(s.detail)}</div></div>`).join('')}
+      <div class="sub" style="margin-top:6px">${esc(a.volume_note)}</div></div>
+    <p class="disc">투자 참고용입니다. 최종 판단과 책임은 투자자 본인에게 있습니다.</p>`;
+  const paintHold = (h) => { $('#holdCard').innerHTML = h ? `<div class="card"><div class="row"><b class="grow">내 보유 판단</b><span class="badge ${h.action}" style="font-size:15px">${ACTION[h.action]}</span></div>
+      <div class="grid" style="margin-top:8px"><div><span>평가손익</span><b class="${h.pnl >= 0 ? 'BUY' : 'SELL'}">${sgn(h.pnl)} (${sgn(h.pnl_pct)}%)</b></div><div><span>평가금액</span><b>${fmt(h.value, res.symbol)}</b></div><div><span>추적 손절가 (현재가−2ATR)</span><b class="SELL">${fmt(h.trail_stop, res.symbol)}</b></div><div><span>평단</span><b>${fmt(own?.avg_price ?? holding?.avg_price, res.symbol)}</b></div></div>
+      <div class="sub" style="margin-top:8px">${esc(h.reason)}</div></div>` : ''; };
+  paintHold(res.holding);
+
+  $('#star').onclick = async () => {
+    try {
+      if (own && +own.qty > 0) return;
+      if (own) await deleteItem(sym); else await saveItem({ symbol: res.symbol, name, market: detailMeta?.market });
+      items = await loadItems(); render();
+    } catch (err) { alert(err.message); }
+  };
+  $('#holdBtn').onclick = () => openHoldSheet(res.symbol, name, own);
+  let lastAi = null, lastHold = res.holding;
+  // Claude API 대신 사용자의 Claude 앱/웹으로 넘긴다: 클립보드 복사 + claude.ai/new?q= 로 질문 채우기
+  $('#claudeBtn').onclick = () => {
+    const p = claudePrompt(res, name, own, lastHold, lastAi);
+    navigator.clipboard?.writeText(p).catch(() => {});
+    const url = 'https://claude.ai/new?q=' + encodeURIComponent(p);
+    window.open(url.length < 8000 ? url : 'https://claude.ai/new', '_blank', 'noopener');
+    $('#claudeNote').textContent = '질문을 복사했습니다. Claude 입력창이 비어 있으면 붙여넣기 하세요.';
+  };
+  $('#aiBtn').onclick = async (e) => {
+    e.target.disabled = true; e.target.textContent = '분석 중…';
+    const out = $('#aiOut'); out.innerHTML = '<p class="mut">재무·뉴스 수집 → 투자자 5명 판단 중… (최대 1분)</p>';
+    try {
+      const r = await api({ action: 'analyze', symbol: sym, ai: true, holding });
+      const ai = r.ai; lastAi = ai; lastHold = r.holding;
+      out.innerHTML = `<div class="row" style="margin-top:10px"><div class="grow"><div class="sub">위원회 종합 (기술 ×2 + 투자자 5명) · ${esc(ai.model)}${ai.cached ? ' · 오늘 캐시' : ''}</div><div class="big ${ai.recommendation}">${ai.label} <span class="sub">${ai.score}점</span></div></div></div>
+        ${scoreBar(ai.score)}
+        ${ai.opinions.map(o => `<div class="op"><div class="row"><b class="grow">${esc(o.label)}</b><span class="badge ${o.signal}">${o.abstained ? '기권' : SIG[o.signal] + ' ' + o.confidence}</span></div><div class="sub">${esc(o.reasoning)}</div></div>`).join('')}
+        <details style="margin-top:8px"><summary>위원회가 본 재무·뉴스 데이터 (네이버 증권)</summary><div class="md">${esc(ai.snapshot)}</div></details>`;
+      paintHold(r.holding);
+    } catch (err) { out.innerHTML = `<p class="err">${esc(err.message)}</p>`; }
+    e.target.disabled = false; e.target.textContent = '다시 요청';
+  };
+}
+
+// ---------------------------------------------------------------- 시트 (보유 등록 / 설정)
+function sheet(html) { $('#sheetBody').innerHTML = html; $('#sheet').classList.add('on'); }
+function closeSheet() { $('#sheet').classList.remove('on'); }
+$('#sheet').onclick = (e) => { if (e.target.id === 'sheet') closeSheet(); };
+
+function openHoldSheet(symbol, name, own) {
+  sheet(`<b>${esc(name)} 보유 등록</b>
+    <label for="hq">보유 수량</label><input id="hq" type="number" inputmode="decimal" min="0" step="any" value="${own && +own.qty > 0 ? own.qty : ''}">
+    <label for="ha">평균 매수가</label><input id="ha" type="number" inputmode="decimal" min="0" step="any" value="${own && +own.avg_price > 0 ? own.avg_price : ''}">
+    <div class="row" style="margin-top:14px">${own && +own.qty > 0 ? '<button class="ghost" id="hdel">보유 삭제</button>' : ''}<span class="grow"></span><button class="ghost" id="hcancel">취소</button><button class="btn" id="hsave">저장</button></div>
+    <p class="err" id="herr"></p>`);
+  $('#hcancel').onclick = closeSheet;
+  $('#hsave').onclick = async () => {
+    const qty = +$('#hq').value, avg = +$('#ha').value;
+    if (!(qty > 0) || !(avg > 0)) { $('#herr').textContent = '수량과 평균 매수가를 0보다 크게 입력하세요'; return; }
+    try { await saveItem({ symbol, name, market: own?.market || detailMeta?.market, qty, avg_price: avg }); items = await loadItems(); closeSheet(); render(); }
+    catch (err) { $('#herr').textContent = err.message; }
+  };
+  if ($('#hdel')) $('#hdel').onclick = async () => {
+    if (!confirm('보유 정보를 지우고 관심종목으로 남길까요?')) return;
+    try { await saveItem({ symbol, name, market: own.market, qty: 0, avg_price: 0 }); items = await loadItems(); closeSheet(); render(); }
+    catch (err) { $('#herr').textContent = err.message; }
+  };
+}
+
+$('#setBtn').onclick = () => {
+  const c = cfg();
+  sheet(`<b>설정</b>
+    <label for="cp">앱 암호 (Edge Function APP_PASSCODE)</label><input id="cp" type="password" value="${esc(c.pass)}" autocomplete="current-password">
+    <label for="cr">내 보관함 키 — 다른 기기에 같은 키를 넣으면 같은 종목을 봅니다</label><input id="cr" value="${esc(c.room)}" spellcheck="false">
+    <details style="margin-top:10px"><summary>Supabase 연결 (고급)</summary>
+      <label for="cu">Project URL</label><input id="cu" value="${esc(c.url)}" spellcheck="false">
+      <label for="ck">Publishable key</label><input id="ck" value="${esc(c.key)}" spellcheck="false"></details>
+    <div class="row" style="margin-top:14px"><span class="grow"></span><button class="ghost" id="ccancel">닫기</button><button class="btn" id="csave">저장</button></div>
+    <p class="err" id="cerr"></p>`);
+  $('#ccancel').onclick = closeSheet;
+  $('#csave').onclick = () => {
+    const room = $('#cr').value.trim();
+    if (!/^[A-Za-z0-9_-]{20,40}$/.test(room)) { $('#cerr').textContent = '보관함 키는 영문·숫자 20~40자입니다'; return; }
+    store.set('pass', $('#cp').value.trim()); store.set('room', room);
+    store.set('url', $('#cu').value.trim() || DEFAULTS.url); store.set('key', $('#ck').value.trim() || DEFAULTS.key);
+    Object.keys(cache).forEach(k => delete cache[k]); items = [];
+    closeSheet(); render();
+  };
+};
+
+$('#backBtn').onclick = () => { detailSym = null; render(); };
+document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => setTab(b.dataset.tab));
+loadItems().then(r => { items = r; }).catch(() => {});
+render();
+if (!cfg().pass) $('#setBtn').click();
+</script>
+</body>
+</html>
