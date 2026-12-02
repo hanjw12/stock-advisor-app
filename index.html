@@ -8,9 +8,11 @@
 <meta name="theme-color" content="#0f172a">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src https://*.supabase.co">
 <title>주식 어드바이저</title>
+<script>try { const t = localStorage.getItem('sa.theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch {}</script>
 <style>
 :root{--bg:#f4f6fa;--card:#fff;--fg:#0f172a;--mut:#64748b;--line:#e2e8f0;--up:#dc2626;--down:#2563eb;--acc:#0f172a;--chip:#eef2f7}
-@media (prefers-color-scheme:dark){:root{--bg:#0b1020;--card:#151b2e;--fg:#e5e7eb;--mut:#94a3b8;--line:#263049;--up:#f87171;--down:#60a5fa;--acc:#e5e7eb;--chip:#1e2740}}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0b1020;--card:#151b2e;--fg:#e5e7eb;--mut:#94a3b8;--line:#263049;--up:#f87171;--down:#60a5fa;--acc:#e5e7eb;--chip:#1e2740}}
+:root[data-theme=dark]{--bg:#0b1020;--card:#151b2e;--fg:#e5e7eb;--mut:#94a3b8;--line:#263049;--up:#f87171;--down:#60a5fa;--acc:#e5e7eb;--chip:#1e2740}
 *{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic",sans-serif}
 header{position:sticky;top:0;z-index:5;background:var(--bg);padding:calc(env(safe-area-inset-top) + 10px) 16px 8px;display:flex;align-items:center;gap:8px}
 header h1{font-size:18px;margin:0;flex:1}
@@ -47,11 +49,13 @@ label{display:block;font-size:12px;color:var(--mut);margin:10px 0 4px}
 .tile .tl{font-size:12px;color:var(--mut)}.tile .tv{font-size:30px;font-weight:800;line-height:1.1;font-variant-numeric:tabular-nums}
 .tile .ts{font-size:12px;color:var(--mut)}
 .fear{color:var(--down)}.greed{color:var(--up)}
+button.tile{border:2px solid transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;width:100%}
+button.tile[aria-pressed="true"]{border-color:var(--fg)}
 .tile .badge{background:var(--card)}.badge.fear{background:color-mix(in srgb,var(--down) 15%,transparent)}.badge.greed{background:color-mix(in srgb,var(--up) 15%,transparent)}
 </style>
 </head>
 <body>
-<header><h1 id="title">주식 어드바이저</h1><button class="ghost" id="backBtn" hidden>← 뒤로</button><button class="ghost" id="setBtn" aria-label="설정">⚙︎</button></header>
+<header><h1 id="title">주식 어드바이저</h1><button class="ghost" id="backBtn" hidden>← 뒤로</button><button class="ghost" id="themeBtn"></button><button class="ghost" id="setBtn" aria-label="설정">⚙︎</button></header>
 <main id="view"><noscript><p class="err">이 화면은 스크립트가 실행되는 브라우저(Chrome·Edge·Safari)에서 열어야 동작합니다. 편집기·미리보기 창에서는 버튼이 반응하지 않습니다.</p></noscript></main>
 <nav id="tabs">
   <button data-tab="search" class="on">🔍 검색</button>
@@ -156,17 +160,21 @@ function renderSearch() {
 // 공포·탐욕 구간: 공포 쪽은 파랑(하락색), 탐욕 쪽은 빨강(상승색) — 앱의 매수/매도 색과 같은 방향
 const FG_ZONES = [[0, 25, '극단적 공포', 'fear', .22], [25, 45, '공포', 'fear', .1], [45, 55, '중립', '', 0], [55, 75, '탐욕', 'greed', .1], [75, 100, '극단적 탐욕', 'greed', .22]];
 const fgTone = (v) => v < 45 ? 'fear' : v >= 55 ? 'greed' : '';
+// VIX 는 높을수록 공포 → 20 이상만 공포색(파랑) 띠, 낮은 쪽은 색 없음
+const VIX_ZONES = [[0, 15, '매우 안정', '', 0], [15, 20, '안정', '', 0], [20, 30, '불안', 'fear', .1], [30, 200, '공포', 'fear', .22]];
+// up: 그래프가 위로 갈수록 무엇인지 — 두 지수는 반대로 움직여서 바꿔 볼 때 헷갈리지 않게 그래프마다 적는다
+const CHART = { fg: { zones: FG_ZONES, pad: 4, minSpan: 20, max: 100, up: ['탐욕', 'greed'] }, vix: { zones: VIX_ZONES, pad: 2, minSpan: 10, max: 200, up: ['공포', 'fear'] } };
 
 // 최근 30거래일 추이. 세로축은 데이터 범위에 맞춰 확대(평평해 보이지 않게)하고 눈금·구간 띠로 위치를 알려준다
-function fgChart(h) {
+function trendChart(h, { zones, pad, minSpan, max, up }, label) {
   if (!h?.length) return '';
   const vals = h.map(p => p.value), mn = Math.min(...vals), mx = Math.max(...vals);
-  let lo = Math.max(0, Math.floor((mn - 4) / 5) * 5), hi = Math.min(100, Math.ceil((mx + 4) / 5) * 5);
-  while (hi - lo < 20) { if (lo > 0) lo -= 5; if (hi - lo < 20 && hi < 100) hi += 5; }
+  let lo = Math.max(0, Math.floor((mn - pad) / 5) * 5), hi = Math.min(max, Math.ceil((mx + pad) / 5) * 5);
+  while (hi - lo < minSpan) { if (lo > 0) lo -= 5; if (hi - lo < minSpan && hi < max) hi += 5; }
   const step = hi - lo > 60 ? 25 : hi - lo > 30 ? 10 : 5;
-  const W = 340, H = 150, L = 26, R = 58, T = 8, B = 20, pw = W - L - R, ph = H - T - B; // R: 구간 이름 자리
+  const W = 340, H = 166, L = 26, R = 58, T = 24, B = 20, pw = W - L - R, ph = H - T - B; // R: 구간 이름 자리
   const x = (i) => L + i / Math.max(1, h.length - 1) * pw, y = (v) => T + (hi - v) / (hi - lo) * ph;
-  const bands = FG_ZONES.map(([a, b, name, tone, op]) => {
+  const bands = zones.map(([a, b, name, tone, op]) => {
     const top = y(Math.min(b, hi)), bot = y(Math.max(a, lo));
     if (bot - top <= 0) return '';
     const fill = tone ? `var(--${tone === 'fear' ? 'down' : 'up'})` : 'none';
@@ -179,14 +187,29 @@ function fgChart(h) {
   const pts = h.map((p, i) => `${x(i).toFixed(1)},${y(p.value).toFixed(1)}`).join(' ');
   const last = h.at(-1), lx = x(h.length - 1), ly = y(last.value);
   const mid = h[Math.floor((h.length - 1) / 2)], md = (d) => d.slice(5).replace('-', '/');
-  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="최근 ${h.length}거래일 공포·탐욕 지수: ${h[0].value}에서 ${last.value}, 최저 ${mn} 최고 ${mx}" style="display:block;margin-top:6px">
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="최근 ${h.length}거래일 ${label}: ${h[0].value}에서 ${last.value}, 최저 ${mn} 최고 ${mx}" style="display:block;margin-top:6px">
+    <text x="${L}" y="13" font-size="11.5" font-weight="700" fill="var(--${up[1] === 'fear' ? 'down' : 'up'})">▲ 위로 갈수록 ${up[0]}</text>
     ${bands}${ticks}
     <polyline points="${pts}" fill="none" stroke="var(--fg)" stroke-width="2.2" stroke-linejoin="round"/>
     <circle cx="${lx}" cy="${ly}" r="4" fill="var(--fg)" stroke="var(--card)" stroke-width="2"/>
-    <text x="${lx - 7}" y="${ly + (ly < T + 14 ? 15 : -8)}" text-anchor="end" font-size="12" font-weight="800" fill="var(--fg)">${last.value}</text>
+    <text x="${lx - 7}" y="${ly + (ly < T + 14 ? 15 : -8)}" text-anchor="end" font-size="12" font-weight="800" fill="var(--fg)" stroke="var(--card)" stroke-width="3" paint-order="stroke">${last.value}</text>
     <text x="${L}" y="${H - 5}" font-size="10" fill="var(--mut)">${md(h[0].date)}</text>
     <text x="${L + pw / 2}" y="${H - 5}" text-anchor="middle" font-size="10" fill="var(--mut)">${md(mid.date)}</text>
     <text x="${L + pw}" y="${H - 5}" text-anchor="end" font-size="10" fill="var(--mut)">${md(last.date)}</text></svg>`;
+}
+
+let moodData = null, moodSel = store.get('moodSel', 'fg'); // 마지막으로 고른 그래프를 기억
+function paintMoodChart() {
+  const m = moodData, box = $('#moodChart'); if (!m || !box) return;
+  const v = m.vix, f = m.fear_greed, hasV = !!v?.history?.length;
+  const sel = moodSel === 'vix' && hasV ? 'vix' : f ? 'fg' : hasV ? 'vix' : null;
+  document.querySelectorAll('#moodOut .tile[data-sel]').forEach(t => t.setAttribute('aria-pressed', t.dataset.sel === sel));
+  const head = (title, right) => `<div class="row" style="margin-top:14px"><b class="grow" style="font-size:14px">${title}</b><span class="sub">${right}</span></div>`;
+  box.innerHTML = sel === 'fg'
+    ? head(`공포·탐욕 ${f.history.length}거래일 추이`, `흐름 <b class="${f.flow === '상승 중' ? 'greed' : f.flow === '하락 중' ? 'fear' : ''}">${esc(f.flow)}</b> · 1달 전 ${f.month_ago}`) + trendChart(f.history, CHART.fg, '공포·탐욕 지수')
+    : sel === 'vix'
+    ? head(`VIX ${v.history.length}거래일 추이`, `1달 전 ${v.month_ago ?? '-'}` + (v.year_low && v.year_high ? ` · 52주 ${v.year_low}~${v.year_high}` : v.year_high ? ` · 52주 최고 ${v.year_high}` : '')) + trendChart(v.history, CHART.vix, 'VIX')
+    : '';
 }
 
 async function loadMood() {
@@ -198,19 +221,19 @@ async function loadMood() {
     const v = m.vix, f = m.fear_greed;
     const arrow = (d, unit = '') => d == null ? '-' : d > 0 ? `▲${Math.abs(d)}${unit}` : d < 0 ? `▼${Math.abs(d)}${unit}` : `0${unit}`;
     // VIX 에는 색을 넣지 않는다: 이 앱에서 빨강=상승/매수라 '안정=빨강'처럼 거꾸로 읽힌다
-    const vixTile = v ? `<div class="tile"><span class="tl">VIX 변동성</span><b class="tv">${v.value}</b>
-        <span class="badge">${esc(v.label)}</span><span class="ts">전일 ${v.prev_close ?? '-'} · ${arrow(v.change_pct, '%')}</span></div>`
+    const vixTile = v ? `<button class="tile" data-sel="vix" aria-pressed="false" aria-label="VIX ${v.value}, 그래프 보기"><span class="tl">VIX 변동성</span><b class="tv">${v.value}</b>
+        <span class="badge">${esc(v.label)}</span><span class="ts">전일 ${v.prev_close ?? '-'} · ${arrow(v.change_pct, '%')}</span></button>`
       : `<div class="tile"><span class="tl">VIX 변동성</span><span class="err">가져오지 못함</span></div>`;
-    const fgTile = f ? `<div class="tile"><span class="tl">공포·탐욕</span><b class="tv ${fgTone(f.value)}">${f.value}</b>
-        <span class="badge ${fgTone(f.value)}">${esc(f.zone)}</span><span class="ts">1주 전 ${f.week_ago} · ${arrow(f.value - f.week_ago)}</span></div>`
+    const fgTile = f ? `<button class="tile" data-sel="fg" aria-pressed="false" aria-label="공포·탐욕 ${f.value}, 그래프 보기"><span class="tl">공포·탐욕</span><b class="tv ${fgTone(f.value)}">${f.value}</b>
+        <span class="badge ${fgTone(f.value)}">${esc(f.zone)}</span><span class="ts">1주 전 ${f.week_ago} · ${arrow(f.value - f.week_ago)}</span></button>`
       : `<div class="tile"><span class="tl">공포·탐욕</span><span class="err">계산하지 못함</span></div>`;
-    out.innerHTML = `<div class="mood-grid">${vixTile}${fgTile}</div>` + (f ? `
-      <div class="row" style="margin-top:14px"><b class="grow" style="font-size:14px">공포·탐욕 ${f.history.length}거래일 추이</b>
-        <span class="sub">흐름 <b class="${f.flow === '상승 중' ? 'greed' : f.flow === '하락 중' ? 'fear' : ''}">${esc(f.flow)}</b> · 1달 전 ${f.month_ago}</span></div>
-      ${fgChart(f.history)}` : '') + `
-      <div class="sub" style="margin-top:6px;line-height:1.6">VIX 20 미만 안정 · 30 이상 공포 ｜ 공포·탐욕은 자체 계산(CNN 방식 근사)${f ? `, ${esc(f.as_of.slice(5).replace('-', '/'))} 종가 기준` : ''}
+    moodData = m;
+    out.innerHTML = `<div class="mood-grid">${vixTile}${fgTile}</div><div id="moodChart"></div>
+      <div class="sub" style="margin-top:6px;line-height:1.6">칸을 누르면 그래프가 바뀝니다 ｜ VIX 20 미만 안정 · 30 이상 공포 ｜ 공포·탐욕은 자체 계산(CNN 방식 근사)${f ? `, ${esc(f.as_of.slice(5).replace('-', '/'))} 종가 기준` : ''}
         · <a href="https://edition.cnn.com/markets/fear-and-greed" target="_blank" rel="noopener" style="color:var(--fg)">CNN 원본 ↗</a></div>` +
       (m.errors?.length ? `<div class="sub err">${esc(m.errors.join(' · '))}</div>` : '');
+    out.querySelectorAll('.tile[data-sel]').forEach(t => t.onclick = () => { moodSel = t.dataset.sel; store.set('moodSel', moodSel); paintMoodChart(); });
+    paintMoodChart();
   } catch (err) { if ($('#moodOut')) $('#moodOut').innerHTML = `<p class="err">${esc(err.message)}</p>`; }
 }
 
@@ -368,6 +391,22 @@ function openHoldSheet(symbol, name, own) {
     catch (err) { $('#herr').textContent = err.message; }
   };
 }
+
+// 화면 모드: 시스템 설정 따름 → 라이트 → 다크 순으로 바뀜. 기기별로 기억
+const THEMES = { system: ['◐', '시스템 설정'], light: ['☀︎', '라이트'], dark: ['☾', '다크'] };
+function applyTheme(t) {
+  if (!THEMES[t]) t = 'system';
+  if (t === 'system') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+  const dark = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.querySelector('meta[name=theme-color]').content = dark ? '#0b1020' : '#f4f6fa'; // 휴대폰 상단 상태바 색
+  $('#themeBtn').textContent = THEMES[t][0];
+  $('#themeBtn').setAttribute('aria-label', `화면 모드: ${THEMES[t][1]} (눌러서 변경)`);
+  $('#themeBtn').title = `화면 모드: ${THEMES[t][1]}`;
+}
+let theme = store.get('theme', 'system');
+applyTheme(theme);
+matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => applyTheme(theme));
+$('#themeBtn').onclick = () => { theme = { system: 'light', light: 'dark', dark: 'system' }[theme] ?? 'system'; store.set('theme', theme); applyTheme(theme); };
 
 $('#setBtn').onclick = () => {
   const c = cfg();
