@@ -126,6 +126,7 @@ function render() {
 
 function renderSearch() {
   $('#view').innerHTML = `
+    <div class="card" id="mood"><div class="row"><b class="grow">시장 심리</b><button class="ghost" id="moodBtn" aria-label="시장 심리 새로고침">↻</button></div><div id="moodOut" class="sub">불러오는 중…</div></div>
     <div class="card"><form id="sf" class="row"><input id="q" class="grow" placeholder="종목명 또는 코드 (삼성전자, 005930, 테슬라, AAPL)" autocomplete="off" enterkeyhint="search"><button class="btn">검색</button></form>
     <div id="sr"></div></div>
     <p class="disc">기술적 지표 점수 + AI 투자위원회(버핏·그레이엄·린치·멍거·드러켄밀러) 판단. 투자 참고용이며 최종 판단과 책임은 본인에게 있습니다.</p>`;
@@ -141,7 +142,45 @@ function renderSearch() {
       box.querySelectorAll('.item').forEach(el => el.onclick = () => openDetail(list[el.dataset.i]));
     } catch (err) { box.innerHTML = `<p class="err">${esc(err.message)}</p>`; }
   };
+  $('#moodBtn').onclick = loadMood;
+  loadMood(); // 검색 화면에 들어올 때마다(=앱 진입·새로고침) 현재 값을 새로 받는다
   $('#q').focus();
+}
+
+// 최근 30거래일 공포·탐욕 추이. 세로축 0~100 고정, 25/50/75 기준선
+function fgChart(h) {
+  if (!h?.length) return '';
+  const W = 600, H = 80, y = (v) => (H - v / 100 * H).toFixed(1);
+  const pts = h.map((p, i) => `${(i / Math.max(1, h.length - 1) * W).toFixed(1)},${y(p.value)}`).join(' ');
+  const line = (v) => `<line x1="0" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/>`;
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="64" preserveAspectRatio="none" role="img" aria-label="최근 30거래일 공포·탐욕 지수 추이: ${h[0].value}에서 ${h.at(-1).value}" style="margin-top:8px">
+    ${line(25)}${line(50)}${line(75)}<polyline points="${pts}" fill="none" stroke="var(--fg)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
+    <div class="row sub"><span class="grow">${esc(h[0].date.slice(5))}</span><span>${esc(h.at(-1).date.slice(5))}</span></div>`;
+}
+
+async function loadMood() {
+  if (!$('#moodOut')) return;
+  $('#moodOut').textContent = '불러오는 중…';
+  try {
+    const m = await api({ action: 'market' });
+    const out = $('#moodOut'); if (!out) return; // 그새 다른 화면으로 이동했으면 그리지 않음
+    const v = m.vix, t = (iso) => iso ? new Date(iso).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+    // 색은 넣지 않는다: 이 앱에서 빨강=상승/매수라, VIX 에 쓰면 '안정=빨강' 처럼 거꾸로 읽힌다
+    out.innerHTML = v ? `<div class="row" style="margin-top:6px"><div class="grow"><div class="sub">VIX 변동성 지수</div>
+        <div class="big" style="font-size:24px">${v.value} <span class="sub">${esc(v.label)}</span></div></div>
+        <div class="num sub">전일 ${v.prev_close ?? '-'} (${v.change_pct == null ? '-' : sgn(v.change_pct) + '%'})<br>52주 ${v.year_low ?? '-'}~${v.year_high ?? '-'}<br>${t(v.as_of)} 기준</div></div>
+        <div class="sub" style="margin-top:4px">20 미만 안정 · 20~30 불안 · 30 이상 공포</div>`
+      : `<p class="err">VIX 를 가져오지 못했습니다</p>`;
+    const f = m.fear_greed;
+    out.innerHTML += f ? `<div class="op" style="border-top:1px solid var(--line);margin-top:10px;padding-top:10px">
+        <div class="row"><div class="grow"><div class="sub">공포·탐욕 지수 <span title="CNN 은 데이터를 공개하지 않아 같은 원리로 직접 계산">(자체 계산 · CNN 방식 근사)</span></div>
+          <div class="big" style="font-size:24px">${f.value} <span class="sub">${esc(f.zone)}</span></div></div>
+          <div class="num sub">흐름 <b>${esc(f.flow)}</b><br>1주 전 ${f.week_ago} · 1달 전 ${f.month_ago}<br>${esc(f.as_of)} 종가 기준</div></div>
+        ${fgChart(f.history)}
+        <div class="row sub"><span class="grow">0 극단적 공포 · 25 공포 · 45 중립 · 55 탐욕 · 75 극단적 탐욕</span><a href="https://edition.cnn.com/markets/fear-and-greed" target="_blank" rel="noopener" style="color:var(--fg)">CNN 원본 ↗</a></div></div>`
+      : `<p class="err">공포·탐욕 지수를 계산하지 못했습니다</p>`;
+    if (m.errors?.length) out.innerHTML += `<div class="sub">${esc(m.errors.join(' · '))}</div>`;
+  } catch (err) { if ($('#moodOut')) $('#moodOut').innerHTML = `<p class="err">${esc(err.message)}</p>`; }
 }
 
 async function renderList(hold) {
